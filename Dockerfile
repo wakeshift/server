@@ -41,7 +41,7 @@ RUN npm ci --ignore-scripts --no-fund --no-audit
 COPY apps/try/ ./
 RUN npm run build && npm prune --omit=dev --no-fund --no-audit && rm -rf dist/test
 
-FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1d736cf8b5716c07a245301f92717143215d248fd55771ee1936ef4b3302e531 AS webhooks
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:a84242e747fbb5aaaa0180c273b6f7130ca34b3300082192ef58eea96089eb3c AS webhooks
 WORKDIR /app
 COPY --from=webhooks-build /src/apps/try/package.json ./
 COPY --from=webhooks-build /src/apps/try/node_modules ./node_modules
