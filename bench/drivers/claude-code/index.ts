@@ -6,8 +6,9 @@
 // way, a copy of ~/.claude.json's account record and cached feature flags
 // (no tokens), so the session starts as the account's own would. Zero install: Monitor on the session's wait loop.
 // Install: Wakeshift's plugin for Claude Code (its marketplace, rendered by a
-// local core for itself), loaded with /reload-plugins; or, where the core
-// offers it, Wakeshift's installer's hooks in ~/.claude/settings.json.
+// local core for itself), loaded with "Turn it on" at Claude Code's own
+// prompt (2.1.337) or, where it doesn't ask, /reload-plugins; or, where the
+// core offers it, Wakeshift's installer's hooks in ~/.claude/settings.json.
 
 import { execFile } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
@@ -26,6 +27,9 @@ import { addWithPicker, chooseOption, dialogAsks, INSTALLER, mcpAddArgs, mcpServ
 import type { Received } from "../../src/arrivals.js";
 import type { AnswerPolicy, Availability, Driver, Refusal, Turn } from "../types.js";
 import { PLUGIN_OFFER } from "./offer.js";
+import { pluginPrompt, pluginPromptChoice, pluginPromptSince, WAKESHIFT_PLUGIN, type PluginPromptRecord, type PluginStep } from "./pluginprompt.js";
+
+export { pluginPrompt, pluginPromptChoice, pluginPromptSince, type PluginPromptRecord } from "./pluginprompt.js";
 
 const exec = promisify(execFile);
 
@@ -101,6 +105,10 @@ export function modelMatches(want: string, shown: string): boolean {
 /** The environment variable Claude Code reads a `claude setup-token` token from. */
 export const CLAUDE_TOKEN_ENV = "CLAUDE_CODE_OAUTH_TOKEN";
 
+/** Keys the lane presses at most at one turn-on prompt, and how long it waits before the second. */
+export const PROMPT_PRESSES = 2;
+export const PROMPT_RETRY_MS = 10_000;
+
 /**
  * The file holding the bench's Claude Code token (`claude setup-token`):
  * $WB_CLAUDE_TOKEN_FILE, else claude-token in the bench's state. Null if
@@ -134,9 +142,9 @@ export class ClaudeCode extends TmuxDriver implements Driver {
   conversation = "none" as const;
   trustStep = /trust this folder|nothing to approve|picks? (the hooks )?up|hooks are (now )?(installed|in place)/i;
 
-  /** The plugin's step is loading it: /reload-plugins, or a restart with claude --continue. */
+  /** The plugin's step is loading it: "Turn it on" at Claude Code's prompt (2.1.337), /reload-plugins, or a restart with claude --continue. */
   trustStepFor(added: string): RegExp {
-    return PLUGIN_OFFER.test(added) ? /reload-plugins|claude --continue/i : this.trustStep;
+    return PLUGIN_OFFER.test(added) ? /reload-plugins|claude --continue|turn it on/i : this.trustStep;
   }
 
   offeredInstall(added: string): string | null {
@@ -144,9 +152,16 @@ export class ClaudeCode extends TmuxDriver implements Driver {
   }
 
   /**
-   * The plugin's step: the user types /reload-plugins once the agent's turn
-   * is over (Claude Code loads a plugin installed from the shell only then,
-   * or when a session starts). Wakeshift's installer's hooks need nothing.
+   * The plugin's step. From 2.1.337 Claude Code asks by itself to turn on a
+   * plugin installed while the session was open ("Turn on the plugin
+   * wakeshift@wakeshift?"), which reloads the plugins as /reload-plugins
+   * does: answer() takes that prompt wherever the lane waits (here too:
+   * waitIdle answers dialogs), and the user does nothing more. Where it
+   * didn't ask (older releases), or the user said "Not now"
+   * (WB_CLAUDE_PLUGIN_PROMPT=not-now), the user types /reload-plugins once
+   * the agent's turn is over and the prompt is gone (Claude Code loads a
+   * plugin installed from the shell only then, or when a session starts).
+   * Wakeshift's installer's hooks need nothing.
    */
   async afterInstall(l: Lane): Promise<string[]> {
     if (!pluginInstalled(l)) return [];
@@ -159,11 +174,53 @@ export class ClaudeCode extends TmuxDriver implements Driver {
       const r = await l.run(this.env(l), "/bin/sh", ["-c", `curl -fsSL ${l.ctx.bench.core}/install/claude-code.sh | sh`]);
       notes.push(`WB_CLAUDE_SCRIPT_HOOKS: ran Wakeshift's installer too (${r.ok ? "ok" : "failed"}); ~/.claude/settings.json has its hooks: ${scriptHooks(l)}`);
     }
-    if (!(await l.waitIdle({ allowInstall: false }, 120_000))) return [...notes, "the turn didn't end within 2 minutes; typed /reload-plugins anyway"];
+    const idle = await l.waitIdle({ allowInstall: false }, 120_000);
+    // Claude Code's own prompt for this install: answered since the last
+    // step ended (S19 runs it again after an update), and claimed by this
+    // step, so loadPromptSince reports this install's answer, never an
+    // earlier one's. Claude Code asks right after `claude plugin install`,
+    // usually while the install turn still runs, so an answer from before
+    // this step is this install's. Only "Turn it on" skips the reload: after
+    // "Not now" the user still types /reload-plugins below.
+    const prev = l.state.pluginStep as PluginStep | undefined;
+    const p = pluginPromptSince(l, prev?.to ?? 0);
+    const step: PluginStep = { to: Date.now(), prompt: p, skipped: null };
+    l.state.pluginStep = step;
+    // The keys pressed at this install's prompt count for this install only: a later install's prompt gets its own.
+    delete l.state.pluginPromptPressed;
+    if (p?.chosen === "Turn it on") return [...notes, `turned the plugin on at Claude Code's own prompt ("Turn on the plugin ${p.plugin}?"), which reloads plugins as /reload-plugins does: typed nothing`];
+    // A prompt still up (the lane stopped answering it): the input box is behind it, and typing would answer it.
+    if (pluginPrompt(tail(await l.screen(), 30))) return [...notes, "Claude Code's prompt to turn the plugin on is still up, unanswered: typed nothing"];
+    // A turn still running would take the keys as the user's next message:
+    // type nothing, and say so (the scenario's wait for the connection then
+    // fails it, as for any other step that didn't happen).
+    if (!idle) {
+      step.skipped = "the turn didn't end within 2 minutes, so the user didn't type /reload-plugins";
+      return [...notes, "the turn didn't end within 2 minutes: typed nothing (/reload-plugins would have gone into the running turn)"];
+    }
+    if (p) notes.push(`answered "${p.chosen}" at Claude Code's prompt to turn the plugin on (WB_CLAUDE_PLUGIN_PROMPT=not-now), so the user loads it with /reload-plugins`);
     await l.tmux.type(l.session, "/reload-plugins");
     await sleep(4000);
     const shown = /Reloaded|reloaded|plugins? (re)?loaded/i.test(tail(await l.screen(), 20));
     return [...notes, `typed /reload-plugins${shown ? "" : " (no confirmation seen on screen)"}`];
+  }
+
+  /**
+   * Claude Code's prompt to turn the plugin on (2.1.337) for the install
+   * after a time: the answer the last load step (afterInstall) claimed, if
+   * that step ran after it; before that step runs, the last answer since
+   * both the time and the previous step.
+   */
+  loadPromptSince(l: Lane, sinceMs: number): { chosen: string; loaded: boolean } | null {
+    const step = l.state.pluginStep as PluginStep | undefined;
+    const p = step && step.to > sinceMs ? (step.prompt && step.prompt.at > sinceMs ? step.prompt : null) : pluginPromptSince(l, Math.max(sinceMs, step?.to ?? 0));
+    return p ? { chosen: p.chosen, loaded: p.chosen === "Turn it on" } : null;
+  }
+
+  /** Why the last load step after a time didn't happen (the turn never ended), or null. */
+  loadStepSkipped(l: Lane, sinceMs: number): string | null {
+    const step = l.state.pluginStep as PluginStep | undefined;
+    return step && step.to > sinceMs ? step.skipped : null;
   }
 
   /**
@@ -358,6 +415,38 @@ export class ClaudeCode extends TmuxDriver implements Driver {
     // Dialogs replace the input box at the bottom: look only there, and only
     // at a numbered choice with the cursor on it (the transcript above can
     // quote the same words).
+    // Claude Code's own prompt to turn on Wakeshift's plugin, installed while
+    // the session was open (2.1.337): the user, who asked for the install,
+    // turns it on. WB_CLAUDE_PLUGIN_PROMPT=not-now takes the default, "Not
+    // now", so the /reload-plugins after it (afterInstall) is what's tested.
+    const prompt = pluginPrompt(tail(screen, 30));
+    // Only Wakeshift's own plugin: another plugin's prompt is the user's
+    // business, left unanswered, and no other branch below reads it as theirs.
+    if (prompt !== null && prompt.plugin !== WAKESHIFT_PLUGIN) return null;
+    if (prompt !== null) {
+      const notNow = pluginPromptChoice() === "not-now";
+      const chosen = notNow ? "Not now" : "Turn it on";
+      // At most two keys per prompt, 10s apart: a dialog slow to close gets
+      // one more try, and a stuck one never takes a stream of keys
+      // (afterInstall then finds it up and types nothing, and the cell
+      // shows it).
+      const pressed = (l.state.pluginPromptPressed as { n: number; at: number } | undefined) ?? { n: 0, at: 0 };
+      if (pressed.n >= PROMPT_PRESSES || (pressed.n > 0 && Date.now() - pressed.at < PROMPT_RETRY_MS)) return null;
+      l.state.pluginPromptPressed = { n: pressed.n + 1, at: Date.now() };
+      await l.tmux.keys(l.session, String(notNow ? prompt.notNow : prompt.on));
+      // The dialog can take a second to close (2.1.337 drew it again once
+      // after the key): wait for that, so the lane doesn't press the key
+      // again into the input box behind it.
+      let up = true;
+      for (let i = 0; i < 12 && (up = pluginPrompt(tail(await l.screen(), 30)) !== null); i++) await sleep(250);
+      // Still up: the choice hasn't taken. Nothing is recorded (the limit above decides whether it's pressed again).
+      if (up) return `pressed ${notNow ? prompt.notNow : prompt.on} ("${chosen}") at Claude Code's prompt to turn the plugin on, but it's still up`;
+      // Closed: a later install's prompt (S19's update) gets its own keys.
+      delete l.state.pluginPromptPressed;
+      l.state.pluginPrompt = { at: Date.now(), plugin: prompt.plugin, chosen } satisfies PluginPromptRecord;
+      l.prompted({ kind: "trust", asks: `Turn on the plugin ${prompt.plugin}? (Claude Code's own prompt: it was installed while this session was open)`, options: prompt.options, chosen, scope: "n/a", sessionOffered: false });
+      return `${notNow ? "left the plugin off" : "turned the plugin on"} at Claude Code's prompt ("${chosen}")`;
+    }
     // AskUserQuestion about the install (taller than a permission dialog,
     // with each option's description): pick the user's answer.
     const picker = installPicker(tail(screen, 30));

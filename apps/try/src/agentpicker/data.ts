@@ -16,7 +16,7 @@ export const AGENTS: PickerAgent[] = [
     ],
     "signIn": "If it doesn't open a browser to sign in, type /mcp in Claude Code, choose {name}, then Authenticate.",
     "wakes": [
-      "The agent first asks whether to install Wakeshift's plugin for Claude Code. Say yes, then type /reload-plugins and send any message so it connects. Then {each} wakes the agent within seconds, even when it's idle, with nothing more to approve.",
+      "The agent first asks whether to install Wakeshift's plugin for Claude Code. Say yes, choose Turn it on when Claude Code asks to turn the plugin on (or, if it doesn't ask, type /reload-plugins), then send any message so it connects. Then {each} wakes the agent within seconds, even when it's idle, with nothing more to approve.",
       "If you say no, Claude Code starts a background monitor instead (in manual permission mode, it asks you to approve it), with nothing installed. Claude Code ends a monitor after 30 minutes, so the agent starts it again every 25; in manual permission mode, each restart asks you again."
     ]
   },

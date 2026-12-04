@@ -244,7 +244,7 @@ claude mcp add --transport http crawler http://localhost:3000/mcp
 Crawl https://example.com with start_crawl, and tell me when it's done.
 ```
 
-Claude Code calls `start_crawl`, then asks whether to install Wakeshift's plugin for Claude Code, showing the exact command. Say yes, type `/reload-plugins` and send any message: from then on it wakes within seconds of each occurrence, even while it's idle, with nothing more to approve. If you say no, it starts a background monitor for this session instead (in manual permission mode, Claude Code asks you to approve it).
+Claude Code calls `start_crawl`, then asks whether to install Wakeshift's plugin for Claude Code, showing the exact command. Say yes, choose **Turn it on** when Claude Code asks to turn the plugin on (on versions before 2.1.337, type `/reload-plugins`), and send any message: from then on it wakes within seconds of each occurrence, even while it's idle, with nothing more to approve. If you say no, it starts a background monitor for this session instead (in manual permission mode, Claude Code asks you to approve it).
 
 ## 6. Watch it wake
 

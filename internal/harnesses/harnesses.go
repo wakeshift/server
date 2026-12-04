@@ -444,7 +444,10 @@ var all = []Harness{
 		// marketplace, since `claude plugin update` doesn't, and updates.
 		// `--marketplace` came in 2.1.292: an older client (or one that
 		// doesn't say its version) adds the marketplace first, a no-op when
-		// it's there already.
+		// it's there already. From 2.1.337 Claude Code asks by itself to turn
+		// on a plugin installed while the session is open ("Not now" is its
+		// default); older releases load it only on /reload-plugins or a
+		// restart, so Trust names both.
 		Marketplace: &Marketplace{
 			Install:       "claude plugin install wakeshift --marketplace {source}",
 			Update:        "claude plugin install wakeshift --marketplace {source} && claude plugin marketplace update wakeshift && claude plugin update wakeshift@wakeshift",
@@ -454,9 +457,9 @@ var all = []Harness{
 			Remove:        "claude plugin uninstall wakeshift@wakeshift",
 			RefSep:        "#",
 			Changes:       "installs Wakeshift's plugin for Claude Code from github.com/wakeshift/agent-plugins with Claude Code's own plugin installer; its hooks fetch Wakeshift's connector into ~/.wakeshift/bin, checking its SHA-256, and it adds one permission rule to ~/.claude/settings.json so Claude Code runs Wakeshift's wait command (~/.wakeshift/bin/wakeshift wait) without asking each time",
-			Trust:         "There's nothing to approve, but Claude Code loads a newly installed plugin only when a session starts: type /reload-plugins here (or restart with claude --continue).",
+			Trust:         "There's nothing to approve. When Claude Code asks \"Turn on the plugin wakeshift@wakeshift?\", choose \"Turn it on\". If it doesn't ask, type /reload-plugins here (or restart with claude --continue).",
 			Resume:        "Then send any message here (\"done\" is enough): the plugin connects this conversation once I've replied.",
-			AfterUpdate:   "Type /reload-plugins here (or restart Claude Code), so it runs the new version.",
+			AfterUpdate:   "If Claude Code asks to turn the plugin on, choose \"Turn it on\"; otherwise type /reload-plugins here (or restart Claude Code), so it runs the new version.",
 			// What's out of date may be the hooks Wakeshift's installer
 			// wrote, not the plugin: the plugin's first hook takes those
 			// out (InstallPlugin) and keeps the conversations' links, so
@@ -1732,7 +1735,7 @@ func PluginFirstDeferredNote(h Harness, base, app, setup string) string {
 		n += " If " + h.Name + " doesn't let you run it, give them the command to type themselves: `" + h.UserShell + " " + install + "` (the " + h.UserShell + " runs it as them)."
 	}
 	if reloads(h) {
-		n += " Once it's installed, tell them to type /reload-plugins (or restart with claude --continue) and then send any message: the plugin connects this conversation then, and nothing else needs to run. "
+		n += " Once it's installed, tell them to choose \"Turn it on\" when Claude Code asks \"Turn on the plugin wakeshift@wakeshift?\" (if it doesn't ask, to type /reload-plugins), and then to send any message: the plugin connects this conversation then, and nothing else needs to run. "
 	} else {
 		n += " Once " + pick(h, "it's", "they're") + " installed, nothing else needs to run: " + itThey(h) + " " + connects(h) + " this conversation by " + pick(h, "itself", "themselves") + " when this turn ends. "
 	}
@@ -1805,7 +1808,7 @@ func PluginPendingNote(h Harness, base string, tasks bool, again string) string 
 	w := waker(tasks)
 	loaded, notYet := "", ""
 	if reloads(h) {
-		loaded = " and the user has loaded it (/reload-plugins, or a restart)"
+		loaded = " and the user has loaded it (\"Turn it on\" when Claude Code asked, /reload-plugins, or a restart)"
 		notYet = " If you installed it but they haven't loaded it yet, don't start " + w + " either: ask them again to, and to send any message after."
 	}
 	return "If you installed " + Kit(h) + " in this conversation" + loaded + ", don't start " + w + ": " + itThey(h) + " " + connects(h) + " this conversation by " + pick(h, "itself", "themselves") + ", and " + firstWake(h) +

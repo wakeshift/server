@@ -151,7 +151,9 @@ export function install(m: { agent_ran_installer: boolean; trust_relayed: boolea
           ? "nothing was installed"
           : m.seen_unreported === true
             ? "woken, but the agent never reported the event"
-            : "no wake after the install",
+            : m.load_step_skipped === true
+              ? "no wake after the install: the load step never happened (the agent's turn didn't end, so the user typed nothing)"
+              : "no wake after the install",
   };
 }
 

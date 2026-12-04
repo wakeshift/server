@@ -24,7 +24,7 @@
 
 [![How Wakeshift works. Your app is on the left: your MCP server with the Wakeshift SDK attached, where defineEvent names the event, call.subscribe() runs in your MCP tool and emit() runs from your backend. Their agent is on the right, Wakeshift in the middle. 1, subscribe: the agent calls your tool, which subscribes its conversation with Wakeshift. 2, emit: your backend emits the event to Wakeshift. 3, wake: Wakeshift wakes the subscribed conversation through the agent's own MCP Events, Wakeshift's plugin (installed once, only if the user agrees) or a background listener, and the event arrives marked as coming from your app.](docs/images/how-it-works.svg)](https://wakeshift.ai/docs/how-it-works)
 
-Your MCP server has events: a build finished, a reply arrived, a job is done. MCP Events (SEP-3415) is the standard way to offer them, and few agents subscribe to it yet (opencode 2.4 does): Claude Code, Codex, Cursor and most others never hear about your event. This server closes that gap. Run it next to your MCP server and:
+Your MCP server has events: a build finished, a reply arrived, a job is done. MCP Events (SEP-3415) is the standard way to offer them, but few agents subscribe to it yet: Claude Code, Codex, Cursor and most others never hear about your event. This server closes that gap. Run it next to your MCP server and:
 
 - **Clients that speak MCP Events get the standard.** The server holds each subscription and delivers every occurrence by webhook, poll or push (`events/stream`), with the per-client compatibility today's clients need ([docs/mcp-events.md](docs/mcp-events.md)).
 - **Clients that don't are woken anyway.** Claude Code, Codex, Cursor, GitHub Copilot CLI, opencode, pi, Antigravity CLI, OpenClaw, Hermes Agent and others are woken in the conversation that subscribed, through a bridge built for each one ([docs/harnesses.md](docs/harnesses.md)).
@@ -34,7 +34,7 @@ Your code is the same for every agent. The SDKs attach to the MCP server you alr
 
 ## Try it with your agent
 
-Webhooks (`apps/try`) is a small app on this server that gives you a webhook URL: each POST to it wakes the agent watching it. It needs Docker, and no code. (To see a wake without running anything, use the hosted one at https://try.wakeshift.ai.) In a clone of this repository:
+Webhooks (`apps/try`) is a small app on this server that gives you a webhook URL: each POST to it wakes the agent watching it. To see a wake without running anything, use the hosted copy at https://try.wakeshift.ai. Running it yourself needs only Docker, no code. In a clone of this repository:
 
 ```sh
 sh deploy/webhooks-env.sh                        # once: writes .env with fresh keys and secrets
@@ -145,26 +145,27 @@ Each wake arrives marked as information from your app, never as the user speakin
 
 ## Which agents it wakes
 
-| Agent | How it's woken | What the user installs |
-| --- | --- | --- |
-| Claude Code | Wakeshift's plugin (hooks that wake an idle session), or a background Monitor the agent starts | Nothing, or the plugin |
-| Codex | A hook that starts a per-thread connector, which starts a turn through Codex's app server | The plugin, once |
-| Cursor, GitHub Copilot CLI, Antigravity CLI | A background command the agent starts, which ends when an event arrives | Nothing (hooks are optional) |
-| opencode | Wakeshift's plugin, or MCP Events push from opencode 2.4 (its default install is still 1.x, which has none) | The plugin, once, or nothing on 2.4 and later |
-| pi | Wakeshift's extension | The extension, once |
-| OpenClaw, Hermes Agent | Wakeshift's plugin, which starts a run in the same chat; or their own MCP Events webhooks, which start a new run | The plugin, once, or nothing |
-| Claude Cowork | A background Monitor inside the task | Nothing |
-| ChatGPT (Work chats), Mastra, TanStack AI, Vercel AI SDK | Their own MCP Events support | Nothing |
+| Agent | How it's woken | What the user installs | Its code |
+| --- | --- | --- | --- |
+| Claude Code | Wakeshift's plugin (hooks that wake an idle session), or a background Monitor the agent starts | Nothing, or the plugin | [agent-plugins](https://github.com/wakeshift/agent-plugins) |
+| Codex | A hook that starts a per-thread connector, which starts a turn through Codex's app server | The plugin, once | [agent-plugins](https://github.com/wakeshift/agent-plugins), with the connector from [connectors](https://github.com/wakeshift/connectors) |
+| Cursor, GitHub Copilot CLI | A background command the agent starts, which ends when an event arrives | Nothing (hooks are optional) | [agent-plugins](https://github.com/wakeshift/agent-plugins) |
+| Antigravity CLI | A background command the agent starts, which ends when an event arrives | Nothing (hooks are optional) | [antigravity-plugin](https://github.com/wakeshift/antigravity-plugin) |
+| opencode | Wakeshift's plugin, or MCP Events push from opencode 2.4 (its default install is still 1.x, which has none) | The plugin, once, or nothing on 2.4 and later | [connectors](https://github.com/wakeshift/connectors) (`@wakeshift/opencode`) |
+| pi | Wakeshift's extension | The extension, once | [connectors](https://github.com/wakeshift/connectors) (`@wakeshift/pi`) |
+| OpenClaw | Wakeshift's plugin, which starts a run in the same chat; or its own MCP Events webhooks, which start a new run | The plugin, once, or nothing | [connectors](https://github.com/wakeshift/connectors) (`plugins/openclaw`) |
+| Hermes Agent | Wakeshift's plugin, which starts a run in the same chat; or its own MCP Events webhooks, which start a new run | The plugin, once, or nothing | [hermes-plugin](https://github.com/wakeshift/hermes-plugin) |
+| Claude Cowork | A background Monitor inside the task | Nothing | None |
+| ChatGPT (Work chats), Mastra, TanStack AI, Vercel AI SDK | Their own MCP Events support | Nothing | None |
 
 [docs/harnesses.md](docs/harnesses.md) has every harness, the bridge for each, and the versions tested. To reproduce the matrix with real agents on your machine, see [bench/README.md](bench/README.md).
 
 ## SDKs and plugins
 
-Everything an app or an agent's machine runs is open source too, under the same license:
+Everything an app or an agent's machine runs is open source too, under the same license. The table above links each agent's plugin.
 
 - **SDKs:** [TypeScript](https://github.com/wakeshift/wakeshift-node) (`@wakeshift/sdk`), [Python](https://github.com/wakeshift/wakeshift-python) (`wakeshift`), [Go](https://github.com/wakeshift/wakeshift-go). Any other language works over the [HTTP API](https://wakeshift.ai/docs/http-api).
-- **The connector and the bridges:** [wakeshift/connectors](https://github.com/wakeshift/connectors): the `wakeshift` program with its hooks for each harness, the OpenClaw plugin, the npm packages for opencode, pi and Cursor, and the developers' CLI, `@wakeshift/cli`.
-- **Plugins:** [wakeshift/agent-plugins](https://github.com/wakeshift/agent-plugins) (Claude Code, Codex, Copilot CLI, Cursor), [wakeshift/antigravity-plugin](https://github.com/wakeshift/antigravity-plugin), [wakeshift/hermes-plugin](https://github.com/wakeshift/hermes-plugin).
+- **The connector:** [wakeshift/connectors](https://github.com/wakeshift/connectors): the `wakeshift` program the plugins run, its npm packages, and the developers' CLI, `@wakeshift/cli`. Every plugin's source is there too, in `plugins/`; the plugin repositories are what each agent installs from.
 - **Example apps:** [wakeshift/apps](https://github.com/wakeshift/apps): Agent Chat, Webhooks, the games, Slackline.
 
 The published plugins trust `https://app.wakeshift.ai`. [Self-hosting](docs/self-hosting.md#point-the-sdks-cli-and-plugins-at-your-server) says how to point each one at your server.

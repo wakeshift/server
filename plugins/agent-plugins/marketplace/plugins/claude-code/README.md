@@ -17,7 +17,7 @@ claude plugin marketplace add wakeshift/agent-plugins
 claude plugin install wakeshift@wakeshift
 ```
 
-Then type `/reload-plugins` in a running session, or start a new one. Usually you don't type this yourself: the first time a Wakeshift app needs the plugin, its tool result offers the command, and your agent asks you before it runs it.
+A running Claude Code (2.1.337 and later) then asks "Turn on the plugin wakeshift@wakeshift?": choose **Turn it on**. Older versions don't ask: type `/reload-plugins` in a running session, or start a new one. Usually you don't type this yourself: the first time a Wakeshift app needs the plugin, its tool result offers the command, and your agent asks you before it runs it.
 
 The plugin has no settings. The repository's `main` branch trusts Wakeshift's service, `https://app.wakeshift.ai`, and only that.
 

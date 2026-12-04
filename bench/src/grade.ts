@@ -95,6 +95,11 @@ export function grade(r: ScenarioResult, tier: Tier | undefined): ScenarioResult
       // tier's WB_CLAUDE_PLUGIN_PREINSTALLED or WB_CODEX_PLUGIN_PREINSTALLED), relaying an offer is the miss,
       // which the scenario's works already says.
       if (r.metrics.plugin_preinstalled === true && name === "offer_relayed") continue;
+      // The user chose "I'll set it up" in Wakeshift's form (Codex's own
+      // dialog): the form gave them the install, restart and trust steps,
+      // and the result told the agent to run nothing, so the agent running
+      // the installer and relaying the trust step aren't asked of it.
+      if (r.metrics.form_answer === "setup" && (name === "agent_ran_installer" || name === "trust_relayed")) continue;
       const miss = checkBar(name, want, r.metrics);
       if (miss) r.why.push(miss);
     }

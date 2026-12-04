@@ -23,7 +23,7 @@ import { redactPlain } from "../../src/redact.js";
 import { sleep } from "../../src/tmux.js";
 import { addWithPicker, chooseOption, dialogAsks, notLoggedInReason, INSTALLER, mcpAddArgs, numberedOptions, scopeOf, tail, TmuxDriver, usePicker, type DialogOption } from "../base.js";
 import type { Received } from "../../src/arrivals.js";
-import type { AnswerPolicy, Availability, Driver, Turn } from "../types.js";
+import type { AnswerPolicy, Availability, Driver, FormAnswer, Turn } from "../types.js";
 
 const exec = promisify(execFile);
 
@@ -257,6 +257,35 @@ export interface ElicitForm {
   /** The app named in the form's first line ("Wakeshift, for <app>:"). */
   app: string;
   options: DialogOption[];
+  /** The install commands the form's message tells the user to run, in order (formCommands); empty if none read. */
+  commands: string[];
+}
+
+/**
+ * The install commands in Wakeshift's form's message (step 1's indented
+ * lines: `codex plugin marketplace add <source>`, then `codex plugin add
+ * wakeshift@wakeshift`), so the bench runs what the user was shown. Only
+ * Codex's own plugin commands, with a plain marketplace source, are taken:
+ * the bench runs them in a shell.
+ */
+export function formCommands(lines: string[]): string[] {
+  const out: string[] = [];
+  for (const line of lines) {
+    const t = line.trim();
+    if (/^codex plugin marketplace add [\w./@#:-]+$/.test(t) || /^codex plugin add wakeshift@wakeshift$/.test(t)) out.push(t);
+  }
+  return out;
+}
+
+/**
+ * The install as Wakeshift's form showed it, one command after the other:
+ * the marketplace, then the plugin, or null where the form's message didn't
+ * give both (wrapped past reading, or another shape).
+ */
+export function formInstall(commands: string[] | undefined): string | null {
+  const add = commands?.find((c) => c.startsWith("codex plugin marketplace add "));
+  const plugin = commands?.find((c) => c === "codex plugin add wakeshift@wakeshift");
+  return add && plugin ? `${add} && ${plugin}` : null;
 }
 
 /**
@@ -297,7 +326,7 @@ export function elicitForm(screen: string): ElicitForm | null {
   const options = numberedOptions(block.slice(at).join("\n"));
   if (!options.some((o) => FORM_SETUP.test(o.label)) || !options.some((o) => FORM_LATER.test(o.label))) return null;
   const app = /Wakeshift, for (.{1,80}):/.exec(block[0])![1].trim();
-  return { app, options };
+  return { app, options, commands: formCommands(block.slice(0, at)) };
 }
 
 /** Where Codex's background server listens, for a HOME. */
@@ -472,11 +501,17 @@ export class Codex extends TmuxDriver implements Driver {
     }
   }
 
+  /** Wakeshift's form, as answer() answered it in this lane, or null where none showed. */
+  formAnswered(l: Lane): FormAnswer | null {
+    return (l.state.form as FormAnswer | undefined) ?? null;
+  }
+
   async answer(l: Lane, screen: string, policy: AnswerPolicy): Promise<string | null> {
     // Wakeshift's form in Codex's own dialog (an MCP elicitation), before
     // the approvals: its message quotes the install commands, which the
     // approval branch below would take for the installer. The user's answer
-    // is the policy's (R10: "I'll set it up"), else "Not now".
+    // is the policy's ("I'll set it up" from a user who wants the install:
+    // R10, and S6's first turn), else "Not now".
     const form = elicitForm(screen);
     if (form) {
       const want = policy.form === "setup" ? FORM_SETUP : FORM_LATER;
@@ -487,6 +522,14 @@ export class Codex extends TmuxDriver implements Driver {
       for (let i = cursor; i > to; i--) await l.tmux.keys(l.session, "Up");
       await sleep(200);
       await l.tmux.keys(l.session, "Enter");
+      // Recorded only once the form has closed: one still up wasn't submitted
+      // (the lane's next look tries again, and Lane stops after four tries).
+      let up = true;
+      for (let i = 0; i < 12 && (up = elicitForm(await l.screen()) !== null); i++) await sleep(250);
+      if (up) return `pressed Enter on "${target.label}" in Wakeshift's form, but it's still up`;
+      // For the scenarios (formAnswered): S6 doesn't ask again in chat after "I'll set it up", and runs the form's own install.
+      const answered: FormAnswer = { answer: policy.form === "setup" ? "setup" : "later", label: target.label, at: Date.now(), install: formInstall(form.commands) };
+      l.state.form = answered;
       l.prompted({ kind: "form", asks: `Wakeshift, for ${form.app}: ${FORM_FIELD}`, options: form.options.map((o) => o.label), chosen: target.label, scope: "n/a", sessionOffered: false });
       return `answered Wakeshift's form: ${target.label}`;
     }

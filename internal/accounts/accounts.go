@@ -22,7 +22,7 @@ import (
 // recorded on users with the time (Store.TermsVersion; internal/config's
 // default there). Change it with the Terms; TestTermsVersion fails until it
 // matches.
-const TermsVersion = "2026-11-01"
+const TermsVersion = "2026-11-24"
 
 // User is a person who signs in.
 type User struct {

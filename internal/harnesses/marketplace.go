@@ -49,7 +49,8 @@ type Marketplace struct {
 	// their conversations' links.
 	UpdateChanges string
 	// Reload: a running session loads the plugin only when the user says
-	// (Claude Code's /reload-plugins), so after the install the user sends
+	// ("Turn it on" at Claude Code 2.1.337's prompt, or /reload-plugins
+	// before it), so after the install the user sends
 	// a message once they've loaded it, and the waiter that runs when that
 	// turn ends connects the conversation (connector.installedSince), where
 	// Wakeshift's installer's hooks worked in the running session at once.

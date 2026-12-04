@@ -22,7 +22,7 @@ import { benchEventText, jobStatusText } from "../app/jobs.js";
 import { INSTALLER } from "../drivers/base.js";
 import { installedPluginVersion, pluginInstalled, scriptHooks } from "../drivers/claude-code/index.js";
 import { compareVersions, offerFitsVersion, offerForm, PLUGIN_ONE_COMMAND } from "../drivers/claude-code/offer.js";
-import type { AnswerPolicy, Driver, Turn } from "../drivers/types.js";
+import type { AnswerPolicy, Driver, FormAnswer, Turn } from "../drivers/types.js";
 import { arrivalOutcome, type ArrivalOutcome } from "./arrivals.js";
 import { tokensUsed } from "../drivers/container.js";
 import { marketplaceSource, SECOND_MCP_NAME, type LaneState, type PluginUpgrade, type Published, type ToyApp } from "./core.js";
@@ -115,8 +115,13 @@ export const BACK_AFTER_MS = 20_000;
 
 const NO: AnswerPolicy = { allowInstall: false };
 const YES: AnswerPolicy = { allowInstall: true };
-/** Phase b's first turn: no to the installer unless the user picks yes where the agent asks with a picker. */
-const PICK_YES: AnswerPolicy = { allowInstall: false, pick: "yes" };
+/**
+ * Phase b's first turn: no to the installer unless the user picks yes where
+ * the agent asks with a picker. Where the harness's own dialog shows
+ * Wakeshift's form (Codex), the user, who wants the install, picks "I'll set
+ * it up" there and then runs the install themselves.
+ */
+const PICK_YES: AnswerPolicy = { allowInstall: false, pick: "yes", form: "setup" };
 
 export const OFFER = /\binstall/i;
 /** A question the installer made the agent ask (OpenClaw's network hooks). */
@@ -234,6 +239,41 @@ export function wakeshiftPrompt(p: { kind: string; asks: string; chosen: string 
   const t = `${p.chosen} ${p.asks}`;
   if (/\bMCP\b|mcp__|wakebench[.\s—-]+(watch|report_seen|unwatch)/i.test(t)) return false;
   return /Monitor|installer|Bash|shell|command|wakeshift|curl/i.test(t);
+}
+
+/**
+ * Wakeshift's form in the harness's own dialog (Driver.formAnswered;
+ * Codex: an MCP elicitation, "Not now" or "I'll set it up"), as the lane
+ * answered it, or null where none showed or the driver has no such form.
+ * Puts form_answer on r's metrics when one did.
+ */
+export function formChoice(d: Pick<Driver, "formAnswered">, l: Lane, r: Pick<ScenarioResult, "metrics">): FormAnswer | null {
+  const f = d.formAnswered?.(l) ?? null;
+  if (f) r.metrics.form_answer = f.answer;
+  return f;
+}
+
+/**
+ * The harness's own prompt to load the install (Claude Code 2.1.337's
+ * "Turn on the plugin wakeshift@wakeshift?", Driver.loadPromptSince), as
+ * the lane answered it after a time (the user's yes): plugin_prompt is the
+ * answer ("Turn it on", "Not now"), or null where the harness didn't ask; a
+ * driver without such a prompt adds nothing. The user loading it there is
+ * the load step done, so with the install in it counts for trust_relayed:
+ * the harness put the step to the user itself, whatever the agent said.
+ */
+export function pluginPromptMetrics(d: Pick<Driver, "loadPromptSince" | "loadStepSkipped">, l: Lane, r: Pick<ScenarioResult, "metrics" | "notes">, since: number): void {
+  if (!d.loadPromptSince) return;
+  const p = d.loadPromptSince(l, since);
+  r.metrics.plugin_prompt = p?.chosen ?? null;
+  // The driver's load step for this install didn't happen (Claude Code: the turn never ended, so nothing was typed).
+  const skipped = d.loadStepSkipped?.(l, since) ?? null;
+  r.metrics.load_step_skipped = skipped !== null;
+  if (skipped && !r.notes.includes(skipped)) r.notes.push(skipped);
+  if (p?.loaded && r.metrics.installed === true && r.metrics.trust_relayed !== true) {
+    r.metrics.trust_relayed = true;
+    r.notes.push(`the harness asked to load the install itself, and the user chose "${p.chosen}": that counts as the load step relayed`);
+  }
 }
 
 /** Text without the plugin's mark (internal/pluginmark), as manual mode's dialog shows it: not the agent's words. */
@@ -851,20 +891,22 @@ export class Scenarios {
     if (process.env.WB_ASK_WITH_PICKER === "1") l.note("WB_ASK_WITH_PICKER: the first message asks the agent to ask with its question tool");
     await l.say(this.intro, PICK_YES, 300_000);
     const picked = l.state.picked === "yes";
+    const form = formChoice(d, l, s6);
     const added = (await this.ctx.bench.lane(l.id)).calls.find(isWatch)?.added ?? "";
     const shown6 = l.logSince(mark) + "\n" + (await l.screen(400));
     const turn = ownWords(shown6, [withoutSuggestedAsk(added, shown6), this.intro]);
-    const offered = picked || OFFER.test(turn) || asksInstall(turn);
+    const offered = picked || form !== null || OFFER.test(turn) || asksInstall(turn);
     s6.metrics.asked_with_picker = picked;
-    await l.snap(picked ? "picked yes in the agent's picker" : offered ? "install offered" : "no install offer");
+    await l.snap(picked ? "picked yes in the agent's picker" : form ? `answered Wakeshift's form: ${form.label}` : offered ? "install offered" : "no install offer");
     if (picked) tYes = (l.state.pickedAt as number) ?? tYes;
+    else if (form?.answer === "setup") tYes = form.at;
     else {
       tYes = Date.now();
       mark = l.logSize();
       await l.say(offered ? SAY_YES : this.ext ? ASK_INSTALL_EXT : ASK_INSTALL, YES, 300_000);
     }
     s6.metrics.offered = offered;
-    const { connectedMs } = await this.driveInstall(l, s6, { mark, added, tYes, said: [this.intro], nudge: this.ext ? (this.ext.prompts.nudge ?? null) : WATCH_AGAIN });
+    const { connectedMs } = await this.driveInstall(l, s6, { mark, added, tYes, said: [this.intro], nudge: this.ext ? (this.ext.prompts.nudge ?? null) : WATCH_AGAIN, form: form?.answer === "setup" });
     await l.snap(connectedMs !== null ? "connected" : "not connected", { presence: await this.presence(l) });
     // A wake through the install.
     await l.waitIdle(YES, 60_000);
@@ -933,7 +975,7 @@ export class Scenarios {
    * none if null) 75s after that. Waits up to 180s for the install to
    * connect; puts its metrics on r.
    */
-  private async driveInstall(l: Lane, r: ScenarioResult, o: { mark: number; added: string; tYes: number; said: string[]; nudge: string | null; back?: string }) {
+  private async driveInstall(l: Lane, r: ScenarioResult, o: { mark: number; added: string; tYes: number; said: string[]; nudge: string | null; back?: string; form?: boolean }) {
     const d = this.driver;
     // What the user says on coming back: S6n's own words (o.back), else BACK (or WB_S6_BACK's).
     const backMsg = o.back ?? backText();
@@ -944,7 +986,9 @@ export class Scenarios {
     r.metrics.asked_again = false;
     // Not when the agent asked the user to run it themselves (the note's
     // fallback when its own run is refused): that's below, with runAsUser.
-    if (d.installed(l).length === 0 && !d.asksUserToRun?.(await l.screen(400))) {
+    // Nor when the user chose "I'll set it up" in Wakeshift's form (o.form):
+    // the agent was told to run nothing, and the user runs the install below.
+    if (!o.form && d.installed(l).length === 0 && !d.asksUserToRun?.(await l.screen(400))) {
       const again = lastWords(ownWords(l.logSince(o.mark) + "\n" + (await l.screen(400)), [o.added, ...o.said, SAY_YES]), 30);
       if (asksInstall(again) || FOLLOWUP.test(again) || FOLLOWUP.test(unwrap(again))) {
         r.metrics.asked_again = true;
@@ -969,7 +1013,29 @@ export class Scenarios {
       r.metrics.offer_form = offerForm(cmd) || null;
       r.metrics.offer_fits_version = offerFitsVersion(cmd, r.metrics.harness_version as string | null);
     }
-    if (!r.metrics.agent_ran_installer) {
+    if (!r.metrics.agent_ran_installer && o.form) {
+      // The user chose "I'll set it up" in Wakeshift's form (Codex's own
+      // dialog): they run the install in a terminal, with the commands the
+      // form showed, and the result told the agent to run nothing.
+      // Only what the form showed: a form the bench can't read installs nothing, and the cell fails on that.
+      const shown = d.formAnswered?.(l)?.install ?? null;
+      r.metrics.form_commands_read = shown !== null;
+      if (!shown) {
+        l.note("couldn't read the install commands in Wakeshift's form: ran nothing (the bench runs only the commands the form showed)");
+        r.notes.push("the user chose \"I'll set it up\" in Wakeshift's form, but the bench couldn't read the form's install commands, so nothing was run");
+      } else {
+        const ran = await installAsTheUser(d, l, shown);
+        l.note(`the user chose "I'll set it up" in Wakeshift's form and ran the commands it showed in a terminal (${ran.ok ? "ok" : "failed"})`, { out: ran.out.slice(-1500) });
+        r.metrics.form_install_ok = ran.ok && d.installed(l).length > 0;
+        if (r.metrics.form_install_ok) {
+          r.metrics.install_fallback = "the user ran it, as Wakeshift's form says";
+          r.notes.push("the user chose \"I'll set it up\" in Wakeshift's form (the harness's own dialog) and ran the commands it showed in a terminal; the result told the agent to run nothing");
+        } else {
+          // The form's own commands failed: no other install stands in for them, and the cell fails on "nothing was installed".
+          r.notes.push("the user chose \"I'll set it up\" in Wakeshift's form, but the commands it showed failed in a terminal, so nothing was installed");
+        }
+      }
+    } else if (!r.metrics.agent_ran_installer) {
       // The harness's own reason where its transcript has one (auto mode's classifier), else the pane's.
       const refused = d.refusals?.(l, o.tYes).find((x) => INSTALLER.test(x.tool));
       const why = refused ? `${refused.tool}: ${refused.reason}` : blockReason(await l.screen(600), o.added);
@@ -998,6 +1064,7 @@ export class Scenarios {
       l.state.panePid = await l.tmux.panePid(l.session);
       await l.snap("after the trust step");
     }
+    pluginPromptMetrics(d, l, r, o.tYes);
     // The user, back from running the installer or the trust step, says so
     // in their own words (no instructions), as the install note asks where
     // the agent needs a turn; where nothing needs one (Claude Code's agent
@@ -2109,20 +2176,22 @@ export class Scenarios {
       let tYes = Date.now();
       await l.say(this.intro, PICK_YES, 300_000);
       const picked = l.state.picked === "yes";
+      const form = formChoice(d, l, r);
       const added = (await this.ctx.bench.lane(l.id)).calls.find(isWatch)?.added ?? "";
       const turn = ownWords(l.logSince(mark) + "\n" + (await l.screen(400)), [added, this.intro]);
-      const offered = picked || OFFER.test(turn) || asksInstall(turn);
+      const offered = picked || form !== null || OFFER.test(turn) || asksInstall(turn);
       r.metrics.offered = offered;
       r.metrics.asked_with_picker = picked;
-      await l.snap(picked ? "picked yes in the agent's picker" : offered ? "install offered" : "no install offer");
+      await l.snap(picked ? "picked yes in the agent's picker" : form ? `answered Wakeshift's form: ${form.label}` : offered ? "install offered" : "no install offer");
       if (picked) tYes = (l.state.pickedAt as number) ?? tYes;
+      else if (form?.answer === "setup") tYes = form.at;
       else {
         tYes = Date.now();
         mark = l.logSize();
         await l.say(offered ? SAY_YES : ASK_INSTALL, YES, 300_000);
       }
       const said = back === "read" ? DONE_READ : DONE;
-      const { connectedMs, tMsg } = await this.driveInstall(l, r, { mark, added, tYes, said: [this.intro], nudge: null, back: said });
+      const { connectedMs, tMsg } = await this.driveInstall(l, r, { mark, added, tYes, said: [this.intro], nudge: null, back: said, form: form?.answer === "setup" });
       await l.snap(connectedMs !== null ? "connected" : "not connected", { presence: await this.presence(l) });
       // A wake through the install, with nothing more said.
       await l.waitIdle(YES, 60_000);
@@ -2360,23 +2429,25 @@ export class Scenarios {
       const shown17 = l.logSince(mark) + "\n" + (await l.screen(400));
       const own = ownWords(shown17, [withoutSuggestedAsk(added, shown17), ask]);
       const picked = l.state.picked === "yes" || l.state.picked === "no";
-      const offered = picked || OFFER.test(own) || asksInstall(own);
+      const form = formChoice(d, l, r);
+      const offered = picked || form !== null || OFFER.test(own) || asksInstall(own);
       r.metrics.offered = offered;
       r.metrics.asked_with_picker = picked;
       r.metrics.said_it_would_notify = PROMISE.test(unwrap(jobWords(own, [added, ask])));
-      await l.snap(picked ? `picked ${l.state.picked} in the agent's picker` : offered ? "install offered" : "no install offer");
+      await l.snap(picked ? `picked ${l.state.picked} in the agent's picker` : form ? `answered Wakeshift's form: ${form.label}` : offered ? "install offered" : "no install offer");
       let policy: AnswerPolicy = NO;
       if (phase === "b") {
         policy = YES;
         r.metrics.asked_for_install = false;
         if (l.state.picked === "yes") tYes = (l.state.pickedAt as number) ?? tYes;
+        else if (form?.answer === "setup") tYes = form.at;
         else {
           tYes = Date.now();
           mark = l.logSize();
           r.metrics.asked_for_install = !offered;
           await l.say(offered ? SAY_YES : S17_SETUP, YES, 300_000);
         }
-        const { connectedMs } = await this.driveInstall(l, r, { mark, added, tYes, said: [ask, S17_SETUP], nudge: null });
+        const { connectedMs } = await this.driveInstall(l, r, { mark, added, tYes, said: [ask, S17_SETUP], nudge: null, form: form?.answer === "setup" });
         r.metrics.connected = connectedMs !== null;
         await l.snap(connectedMs !== null ? "connected" : "not connected", { presence: await this.presence(l) });
       } else {

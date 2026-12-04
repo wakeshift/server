@@ -64,7 +64,7 @@ async def on_crawl_finished(job: str, pages: int) -> None:
 
 What just happened:
 
-- **The key comes from `WAKESHIFT_KEY`.** Without one, Wakeshift is off: every call still works, nothing is sent, and your server runs as it would without it. `Wakeshift()` makes no network request.
+- **The key comes from `WAKESHIFT_KEY`.** Without one, Wakeshift is off: every call still works, nothing is sent, and your server runs as it would without it. `Wakeshift()` makes no network request. To use a Wakeshift server you run yourself, set `WAKESHIFT_CORE` to its URL or pass it as `core=` ([self-hosting guide](https://github.com/wakeshift/server/blob/main/docs/self-hosting.md)).
 - **`@attached.tool(subscribes=[...])` is your server's own `@server.tool`**, with the events it subscribes to named and a `call: ToolCall` the SDK fills. Your arguments stay yours: Wakeshift adds its own in `tools/list` and takes them out before your code runs.
 - **Only your tools can subscribe to `crawl.finished`**, because it declares neither `personal`, `authorize` nor `public`. That's the safe default for IDs your tool mints, so there's nothing to check here.
 - **`once=True` ends the subscription after one delivery**, and a call that fails ends what it subscribed.

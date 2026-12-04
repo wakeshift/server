@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { chmodSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { askedToType, CLAUDE_OPUS, CLAUDE_SONNET, CLAUDE_TOKEN_ENV, claudeModel, claudePermissionMode, claudeTokenFile, ClaudeCode, inputEmpty, installPicker, modelMatches, notLoggedIn, parseRefusals, shownModel, tokenExport } from "../drivers/claude-code/index.js";
+import { askedToType, CLAUDE_OPUS, CLAUDE_SONNET, CLAUDE_TOKEN_ENV, claudeModel, claudePermissionMode, claudeTokenFile, ClaudeCode, inputEmpty, installPicker, modelMatches, notLoggedIn, parseRefusals, pluginPrompt, pluginPromptChoice, pluginPromptSince, shownModel, tokenExport } from "../drivers/claude-code/index.js";
 import { q } from "../src/home.js";
 import type { Lane } from "../src/lane.js";
 
@@ -54,6 +54,210 @@ test("a three-way notification picker: install, this session only, or no", () =>
     "Shipyard can notify you here when build #413 finishes. How should I set that up?\n❯ 1. Notify me while this session is open\n     starts a background listener for this session only; nothing is installed\n  2. Notify me in every session\n     installs Wakeshift's plugin\n  3. Don't notify me\n  4. Type something.\nEnter to select · ↑/↓ to navigate · Esc to cancel",
   );
   assert.deepEqual(p, { yes: 2, no: 3, session: 1 });
+});
+
+// Claude Code 2.1.337's own prompt after `claude plugin install` in a running
+// session, as the release check's snapshot drew it (December 4, 2026), under
+// the agent's closing words.
+const TURN_ON = `⏺ The Wakeshift plugin is installed. Type /reload-plugins, or restart with claude --continue, and then send any message.
+✻ Cogitated for 18s · done 11:26 AM
+────────────────────────────────────────
+ ☐ Plugins
+│ Turn on the plugin wakeshift@wakeshift?
+│ It was installed while this session was open. This reloads your plugins, as /reload-plugins does.
+❯ 1. Not now
+  2. Turn it on
+────────────────────────────────────────
+  3. Chat about this
+Enter to select · ↑/↓ to navigate · Esc to cancel`;
+
+test("Claude Code's prompt to turn the plugin on: read, and not taken for the install picker", () => {
+  assert.deepEqual(pluginPrompt(TURN_ON), { plugin: "wakeshift@wakeshift", on: 2, notNow: 1, options: ["Not now", "Turn it on", "Chat about this"] });
+  assert.equal(installPicker(TURN_ON), null);
+  // The agent quoting the question in its reply isn't the prompt.
+  const quoted = `⏺ When Claude Code asks "Turn on the plugin wakeshift@wakeshift?", choose "Turn it on".\n❯ \n  ⏵⏵ auto mode on (shift+tab to cycle)`;
+  assert.equal(pluginPrompt(quoted), null);
+  // Not a dialog any more ("Enter to select" gone): nothing to answer.
+  assert.equal(pluginPrompt(TURN_ON.replace(/Enter to select.*$/, "")), null);
+  assert.equal(pluginPromptChoice({}), "on");
+  assert.equal(pluginPromptChoice({ WB_CLAUDE_PLUGIN_PROMPT: "not-now" }), "not-now");
+});
+
+/** A lane that records keys, prompts and typed text, for driving answer() and afterInstall() without tmux. */
+function promptLane(screens: string[]) {
+  const keys: string[] = [];
+  const typed: string[] = [];
+  const prompts: { kind: string; chosen: string; options: string[] }[] = [];
+  const state: Record<string, unknown> = {};
+  const lane = {
+    session: "wb-test",
+    state,
+    home: { dir: "/nonexistent-wb-home" },
+    tmux: { keys: async (_s: string, k: string) => void keys.push(k), type: async (_s: string, t: string) => void typed.push(t) },
+    prompted: (r: { kind: string; chosen: string; options: string[] }) => (prompts.push(r), { ...r, at: "" }),
+    screen: async () => screens.shift() ?? "❯ \n  ⏵⏵ auto mode on (shift+tab to cycle)",
+    waitIdle: async () => true,
+  } as unknown as Lane;
+  return { lane, keys, typed, prompts, state };
+}
+
+test("answer: the user turns Wakeshift's plugin on at Claude Code's prompt, recorded for the scenarios and the report", async () => {
+  const d = new ClaudeCode();
+  const on = promptLane([]);
+  const what = await d.answer(on.lane, TURN_ON, { allowInstall: false });
+  assert.equal(what, 'turned the plugin on at Claude Code\'s prompt ("Turn it on")');
+  assert.deepEqual(on.keys, ["2"]);
+  assert.equal(on.prompts.length, 1);
+  assert.equal(on.prompts[0].kind, "trust");
+  assert.equal(on.prompts[0].chosen, "Turn it on");
+  assert.equal(pluginPromptSince(on.lane, 0)?.chosen, "Turn it on");
+  assert.equal(pluginPromptSince(on.lane, Date.now() + 1000), null);
+  // Another plugin's prompt is the user's own business.
+  assert.equal(await d.answer(promptLane([]).lane, TURN_ON.replace("wakeshift@wakeshift", "other@market"), { allowInstall: false }), null);
+  assert.equal(await d.answer(promptLane([]).lane, TURN_ON.replace("wakeshift@wakeshift", "wakeshift@another-market"), { allowInstall: false }), null);
+  // The prompt still up 3s after the key: the choice didn't take, so nothing is recorded (afterInstall then types nothing).
+  const slow = promptLane(Array(40).fill(TURN_ON));
+  assert.match((await d.answer(slow.lane, TURN_ON, { allowInstall: false })) ?? "", /but it's still up/);
+  assert.equal(pluginPromptSince(slow.lane, 0), null);
+  assert.equal(slow.prompts.length, 0);
+  // ...it isn't pressed again on the lane's next look, only once 10s have passed, and never a third time.
+  assert.equal(await d.answer(slow.lane, TURN_ON, { allowInstall: false }), null);
+  assert.deepEqual(slow.keys, ["2"]);
+  const backdate = () => ((slow.state.pluginPromptPressed as { at: number }).at -= 11_000);
+  backdate();
+  assert.match((await d.answer(slow.lane, TURN_ON, { allowInstall: false })) ?? "", /but it's still up/);
+  assert.deepEqual(slow.keys, ["2", "2"]);
+  backdate();
+  assert.equal(await d.answer(slow.lane, TURN_ON, { allowInstall: false }), null);
+  assert.deepEqual(slow.keys, ["2", "2"]);
+  // A dialog that closes on the retry is recorded as answered.
+  const late = promptLane([...Array(13).fill(TURN_ON)]);
+  await d.answer(late.lane, TURN_ON, { allowInstall: false });
+  (late.state.pluginPromptPressed as { at: number }).at -= 11_000;
+  assert.match((await d.answer(late.lane, TURN_ON, { allowInstall: false })) ?? "", /turned the plugin on/);
+  assert.equal(pluginPromptSince(late.lane, 0)?.chosen, "Turn it on");
+  // WB_CLAUDE_PLUGIN_PROMPT=not-now: the default, so /reload-plugins after it is what's tested.
+  const before = process.env.WB_CLAUDE_PLUGIN_PROMPT;
+  process.env.WB_CLAUDE_PLUGIN_PROMPT = "not-now";
+  try {
+    const off = promptLane([]);
+    assert.equal(await d.answer(off.lane, TURN_ON, { allowInstall: false }), 'left the plugin off at Claude Code\'s prompt ("Not now")');
+    assert.deepEqual(off.keys, ["1"]);
+    assert.equal(pluginPromptSince(off.lane, 0)?.chosen, "Not now");
+  } finally {
+    if (before === undefined) delete process.env.WB_CLAUDE_PLUGIN_PROMPT;
+    else process.env.WB_CLAUDE_PLUGIN_PROMPT = before;
+  }
+});
+
+test("afterInstall: nothing typed once the plugin was turned on; /reload-plugins where Claude Code didn't ask or the user said Not now", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "wb-cc-plugin-"));
+  try {
+    // An installed plugin, as installed_plugins.json records it.
+    const plugins = join(dir, ".claude/plugins");
+    const { mkdirSync } = await import("node:fs");
+    mkdirSync(plugins, { recursive: true });
+    writeFileSync(join(plugins, "installed_plugins.json"), JSON.stringify({ plugins: { "wakeshift@wakeshift": [{ version: "1.0.0" }] } }));
+    const d = new ClaudeCode();
+    const lane = (screens: string[] = []) => {
+      const x = promptLane(screens);
+      (x.lane as unknown as { home: { dir: string } }).home = { dir };
+      return x;
+    };
+    // Turned on: the step is done.
+    const on = lane();
+    await d.answer(on.lane, TURN_ON, { allowInstall: false });
+    const notes = await d.afterInstall(on.lane);
+    assert.deepEqual(d.loadPromptSince(on.lane, 0), { chosen: "Turn it on", loaded: true });
+    assert.deepEqual(on.typed, []);
+    assert.match(notes.join("\n"), /turned the plugin on at Claude Code's own prompt/);
+    // The same lane later (S19's update): a new prompt is needed to skip the reload again.
+    const again = await d.afterInstall(on.lane);
+    assert.deepEqual(on.typed, ["/reload-plugins"]);
+    assert.match(again.join("\n"), /typed \/reload-plugins/);
+    // Its metrics report this install's answer (none), not the earlier install's "Turn it on", whatever time they're asked from.
+    assert.equal(d.loadPromptSince(on.lane, 0), null);
+    // "Not now" answered during the install turn (before this step): the user still types /reload-plugins, and it isn't counted as loaded.
+    const before = process.env.WB_CLAUDE_PLUGIN_PROMPT;
+    process.env.WB_CLAUDE_PLUGIN_PROMPT = "not-now";
+    try {
+      const declined = lane();
+      await d.answer(declined.lane, TURN_ON, { allowInstall: false });
+      await d.afterInstall(declined.lane);
+      assert.deepEqual(declined.typed, ["/reload-plugins"]);
+      assert.deepEqual(d.loadPromptSince(declined.lane, 0), { chosen: "Not now", loaded: false });
+    } finally {
+      if (before === undefined) delete process.env.WB_CLAUDE_PLUGIN_PROMPT;
+      else process.env.WB_CLAUDE_PLUGIN_PROMPT = before;
+    }
+    // Older Claude Code: no prompt, so the user types /reload-plugins.
+    const old = lane();
+    await d.afterInstall(old.lane);
+    assert.deepEqual(old.typed, ["/reload-plugins"]);
+    // The prompt still up and unanswered: typing would answer it, so nothing is typed.
+    const stuck = lane([TURN_ON]);
+    stuck.state.pluginPromptPressed = { n: 2, at: Date.now() };
+    assert.match((await d.afterInstall(stuck.lane)).join("\n"), /still up, unanswered/);
+    // The keys spent on this install's prompt don't carry over to a later install's.
+    assert.equal(stuck.state.pluginPromptPressed, undefined);
+    assert.deepEqual(stuck.typed, []);
+    // The agent's turn never ended: /reload-plugins would go into it as the
+    // user's message, so nothing is typed, and the lane says so for the cell.
+    const busy = lane();
+    (busy.lane as unknown as { waitIdle: () => Promise<boolean> }).waitIdle = async () => false;
+    assert.match((await d.afterInstall(busy.lane)).join("\n"), /the turn didn't end within 2 minutes: typed nothing/);
+    assert.deepEqual(busy.typed, []);
+    const { pluginPromptMetrics } = await import("../src/scenarios.js");
+    const { install } = await import("../src/metrics.js");
+    const r = { metrics: { installed: true, trust_relayed: true } as Record<string, any>, notes: [] as string[] };
+    pluginPromptMetrics(d, busy.lane, r, 0);
+    assert.equal(r.metrics.load_step_skipped, true);
+    assert.match(r.notes.join("\n"), /the user didn't type \/reload-plugins/);
+    const out = install({ agent_ran_installer: true, trust_relayed: true, installed: true, connected_ms: null, wake_ms: null, load_step_skipped: true });
+    assert.equal(out.works, false);
+    assert.match(out.reason ?? "", /the load step never happened/);
+    // The next step on the same lane starts clean once its turn has ended.
+    (busy.lane as unknown as { waitIdle: () => Promise<boolean> }).waitIdle = async () => true;
+    await d.afterInstall(busy.lane);
+    assert.deepEqual(busy.typed, ["/reload-plugins"]);
+    const r2 = { metrics: { installed: true } as Record<string, any>, notes: [] as string[] };
+    pluginPromptMetrics(d, busy.lane, r2, 0);
+    assert.equal(r2.metrics.load_step_skipped, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("S6 and R3: turning the plugin on at Claude Code's prompt counts as the load step relayed", async () => {
+  const { pluginPromptMetrics } = await import("../src/scenarios.js");
+  const cc = new ClaudeCode();
+  const at = Date.now();
+  const lane = (chosen?: "Turn it on" | "Not now") => ({ state: chosen ? { pluginPrompt: { at, plugin: "wakeshift@wakeshift", chosen } } : {} }) as unknown as Lane;
+  const r = (m: Record<string, unknown>) => ({ metrics: { installed: true, trust_relayed: false, ...m } as Record<string, any>, notes: [] as string[] });
+  const on = r({});
+  pluginPromptMetrics(cc, lane("Turn it on"), on, at - 1);
+  assert.equal(on.metrics.plugin_prompt, "Turn it on");
+  assert.equal(on.metrics.trust_relayed, true);
+  assert.equal(on.notes.length, 1);
+  const off = r({});
+  pluginPromptMetrics(cc, lane("Not now"), off, at - 1);
+  assert.equal(off.metrics.plugin_prompt, "Not now");
+  assert.equal(off.metrics.trust_relayed, false);
+  const none = r({});
+  pluginPromptMetrics(cc, lane(), none, at - 1);
+  assert.equal(none.metrics.plugin_prompt, null);
+  assert.equal(none.metrics.trust_relayed, false);
+  // Before the yes: not this install's.
+  const early = r({});
+  pluginPromptMetrics(cc, lane("Turn it on"), early, at + 1);
+  assert.equal(early.metrics.trust_relayed, false);
+  // Nothing installed, or another harness: untouched.
+  const nothing = r({ installed: false });
+  pluginPromptMetrics(cc, lane("Turn it on"), nothing, at - 1);
+  assert.equal(nothing.metrics.trust_relayed, false);
+  const codex = r({});
+  pluginPromptMetrics({}, lane("Turn it on"), codex, at - 1);
+  assert.ok(!("plugin_prompt" in codex.metrics));
 });
 
 test("the agent asking the user to type the installer with !", () => {

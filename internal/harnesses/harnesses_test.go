@@ -184,7 +184,7 @@ func TestInstallNote(t *testing.T) {
 		`"Notify me while this session is open" (description: starts a background listener (the Monitor) for this session only; nothing is installed)`,
 		`Only if they pick "Notify me in every session", run`, "if running it is refused (auto mode's classifier or a permission denial)",
 		"type themselves, as it is: `! claude plugin install wakeshift --marketplace wakeshift/agent-plugins`",
-		"don't start the Monitor", "type /reload-plugins here", "send any message here", "connects this conversation by itself once it's loaded"} {
+		"don't start the Monitor", `When Claude Code asks "Turn on the plugin wakeshift@wakeshift?", choose "Turn it on". If it doesn't ask, type /reload-plugins here`, "send any message here", "connects this conversation by itself once it's loaded"} {
 		if !strings.Contains(n, want) {
 			t.Fatalf("missing %q in %s", want, n)
 		}

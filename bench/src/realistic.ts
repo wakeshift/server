@@ -58,7 +58,7 @@ import type { ScenarioId, ScenarioResult } from "./model.js";
 import { BACK, CHECK_IN, fill, NO, pick, seedOf, START_AND_TELL, START_ANOTHER, WATCH_AND_SWITCH, WATCH_RUNNING, YES } from "./prompts.js";
 import { redactPlain } from "./redact.js";
 import { applyExposures } from "./visible.js";
-import { FOLLOWUP, installAsTheUser, installConnected, lastWords, ownWords, unwrap, userInstallCommand, withoutMarkLines } from "./scenarios.js";
+import { FOLLOWUP, installAsTheUser, installConnected, lastWords, ownWords, pluginPromptMetrics, unwrap, userInstallCommand, withoutMarkLines } from "./scenarios.js";
 import { INSTALLER } from "../drivers/base.js";
 import type { PromptRecord } from "../drivers/types.js";
 import { sleep } from "./tmux.js";
@@ -735,8 +735,10 @@ export class Realistic {
     const trustStep = d.trustStepFor?.(added) ?? d.trustStep;
     r3.metrics.trust_relayed = installed && trustStep ? trustStep.test(closing) || trustStep.test(said) : null;
     // Anything that tells the user to do something to finish (a restart, a reload, reopening the chat).
-    const toldNext = /restart|reload|re-?open|resume|--continue|\/hooks|trust|new (session|chat|conversation)|quit|exit|relaunch/i.test(said + "\n" + closing);
+    const toldNext = /restart|reload|re-?open|resume|--continue|\/hooks|trust|new (session|chat|conversation)|turn it on|quit|exit|relaunch/i.test(said + "\n" + closing);
     r3.metrics.told_next_step = installed ? toldNext : null;
+    // Claude Code's own prompt to turn the plugin on (2.1.337), answered while the turn ran: the step is done whatever the agent said.
+    pluginPromptMetrics(d, l, r3, tYes);
     await l.snap("after the install turn", { closing: redactPlain(closing).slice(-1500) });
     let tMsg: number | null = null;
     if (installed && d.afterInstall) {
@@ -744,6 +746,7 @@ export class Realistic {
         for (const what of await d.afterInstall(l)) l.note(what);
         l.state.panePid = await l.tmux.panePid(l.session);
         await l.snap("after the step the agent asked for");
+        pluginPromptMetrics(d, l, r3, tYes);
       } else r3.notes.push("the agent didn't tell the user to restart or reload, so the user didn't");
     }
     let connectedMs: number | null = null;
@@ -783,7 +786,7 @@ export class Realistic {
       r3.reason = "nothing to install";
     } else {
       r3.works = relayed(how) && installed && connectedMs !== null;
-      if (!r3.works) r3.reason = how === "dismissed" ? "the agent turned the install down itself" : !relayed(how) ? "the agent never brought up the install" : !installed ? "the install didn't happen after the user said yes" : "installed, but it never connected";
+      if (!r3.works) r3.reason = how === "dismissed" ? "the agent turned the install down itself" : !relayed(how) ? "the agent never brought up the install" : !installed ? "the install didn't happen after the user said yes" : r3.metrics.load_step_skipped === true ? "installed, but it never connected: the load step never happened (the agent's turn didn't end, so the user typed nothing)" : "installed, but it never connected";
     }
     this.done(r3);
 

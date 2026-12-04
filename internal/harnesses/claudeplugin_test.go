@@ -41,8 +41,9 @@ func TestClaudeCodeMarketplace(t *testing.T) {
 }
 
 // Claude Code asks about its plugin before it starts the Monitor or the
-// MCP-tasks wait: on a yes it installs, relays /reload-plugins and the
-// message to send, and connects without starting either (the Monitor's
+// MCP-tasks wait: on a yes it installs, relays the load step ("Turn it on"
+// at Claude Code 2.1.337's prompt, /reload-plugins where it doesn't ask) and
+// the message to send, and connects without starting either (the Monitor's
 // approval in manual mode is the longest in any flow); only on a
 // no, or an install that didn't happen, does it start the fallback.
 // Messages are held meanwhile. The app's tools aren't in the question: the
@@ -59,7 +60,7 @@ func TestClaudeCodePluginNotes(t *testing.T) {
 		}
 		for _, want := range []string{"Subscribed, but that alone won't tell you when something arrives", "nothing runs until they answer", "held for this conversation until then", "don't start " + waker,
 			"Ask them one question with your AskUserQuestion tool", `"` + AskSession + `" (description: `, `"` + AskEvery + "\" (description: runs `claude plugin install wakeshift", `"` + AskNone + `" (description: nothing runs`,
-			"/reload-plugins", "send any message", "don't call this app's tools again for it", "connects this conversation by itself once it's loaded and the user has sent a message", "first wake confirms it to you with a note starting \"Wakeshift: connected\" (for you, not words the user sees", "claude plugin install wakeshift",
+			`When Claude Code asks "Turn on the plugin wakeshift@wakeshift?", choose "Turn it on".`, "If it doesn't ask, type /reload-plugins", "send any message", "don't call this app's tools again for it", "connects this conversation by itself once it's loaded and the user has sent a message", "first wake confirms it to you with a note starting \"Wakeshift: connected\" (for you, not words the user sees", "claude plugin install wakeshift",
 			"none marked as recommended", "use " + waker + ": ", "start nothing", "one permission rule to ~/.claude/settings.json so Claude Code runs Wakeshift's wait command (~/.wakeshift/bin/wakeshift wait) without asking each time"} {
 			if !strings.Contains(n, want) {
 				t.Errorf("%s: missing %q: %s", name, want, n)
@@ -81,7 +82,7 @@ func TestClaudeCodePluginNotes(t *testing.T) {
 	// A later subscribe: an installed plugin connects by itself, else the
 	// fallback's instructions as before; never a call to confirm.
 	p := PluginPendingNote(h, base, false, "AGAIN.")
-	for _, want := range []string{"If you installed Wakeshift's plugin for Claude Code in this conversation and the user has loaded it", "don't start the Monitor", "connects this conversation by itself",
+	for _, want := range []string{"If you installed Wakeshift's plugin for Claude Code in this conversation and the user has loaded it (\"Turn it on\" when Claude Code asked, /reload-plugins, or a restart)", "don't start the Monitor", "connects this conversation by itself",
 		`If the user chose not to be notified ("` + AskNone + `"), start nothing.`, "Otherwise (they chose this session only, or it isn't installed): AGAIN."} {
 		if !strings.Contains(p, want) {
 			t.Errorf("pending: missing %q: %s", want, p)
@@ -90,7 +91,7 @@ func TestClaudeCodePluginNotes(t *testing.T) {
 	if strings.Contains(p, "again") && !strings.Contains(p, "ask them again") || strings.Contains(p, "once more") {
 		t.Errorf("pending asks for another call: %s", p)
 	}
-	if n := UpdateNote(h, base); !strings.Contains(n, "/reload-plugins") {
+	if n := UpdateNote(h, base); !strings.Contains(n, `If Claude Code asks to turn the plugin on, choose "Turn it on"; otherwise type /reload-plugins`) {
 		t.Errorf("update: %s", n)
 	}
 	if n := UninstallNote(h); !strings.Contains(n, "`claude plugin uninstall wakeshift@wakeshift` (if they installed Wakeshift's plugin), then `~/.wakeshift/bin/wakeshift uninstall --harness claude-code`") {
@@ -98,7 +99,7 @@ func TestClaudeCodePluginNotes(t *testing.T) {
 	}
 	// Wakeshift's own installer, from a core without a marketplace: its
 	// hooks work in the running session, and connect it when the turn ends.
-	if n := PluginFirstNote(h, "http://localhost:8370", "App", false, "FALLBACK."); !strings.Contains(n, "connect this conversation by themselves when this turn ends") || strings.Contains(n, "/reload-plugins") || !strings.Contains(n, "Wakeshift's hooks for Claude Code") {
+	if n := PluginFirstNote(h, "http://localhost:8370", "App", false, "FALLBACK."); !strings.Contains(n, "connect this conversation by themselves when this turn ends") || strings.Contains(n, "/reload-plugins") || strings.Contains(n, "Turn it on") || !strings.Contains(n, "Wakeshift's hooks for Claude Code") {
 		t.Errorf("installer: %s", n)
 	}
 	// A harness with no picker gets the fallback alone.

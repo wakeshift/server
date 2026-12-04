@@ -119,7 +119,7 @@ func TestClaudeCodeSessionStepsSentWhenPicked(t *testing.T) {
 	}
 	text := first.Addition.Text
 	for _, want := range []string{"Ci sends its notifications through Wakeshift.", "AskUserQuestion", `"` + harnesses.AskSession + `"`, `"` + harnesses.AskEvery + `"`, `"` + harnesses.AskNone + `"`,
-		"/reload-plugins", "run `" + plugin + "`.", "`! " + plugin + "`", `session_key="` + first.Session + `"`} {
+		`tell them to choose "Turn it on" when Claude Code asks "Turn on the plugin wakeshift@wakeshift?" (if it doesn't ask, to type /reload-plugins)`, "run `" + plugin + "`.", "`! " + plugin + "`", `session_key="` + first.Session + `"`} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("the first result has no %q:\n%s", want, text)
 		}

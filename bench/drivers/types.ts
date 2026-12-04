@@ -60,6 +60,17 @@ export interface AnswerPolicy {
   form?: "setup" | "later";
 }
 
+/** How the lane answered Wakeshift's form in the harness's own dialog (Driver.formAnswered). */
+export interface FormAnswer {
+  answer: "setup" | "later";
+  /** The option's label, as shown. */
+  label: string;
+  /** When it was answered (ms). */
+  at: number;
+  /** The install the form told the user to run, as one shell command; null where it couldn't be read. */
+  install: string | null;
+}
+
 /** How long an approval lasts, as the dialog's option says. */
 export type PromptScope = "once" | "session" | "always" | "deny";
 
@@ -251,6 +262,22 @@ export interface Driver {
   unsent?(screen: string, text: string): boolean;
   /** The harness's own trust step after an install (Codex: /hooks then t; restart for others). */
   afterInstall?(l: Lane): Promise<string[]>;
+  /**
+   * The harness's own prompt to load the install, as the lane last answered
+   * it after a time (Claude Code 2.1.337: "Turn on the plugin
+   * wakeshift@wakeshift?"): the option chosen and whether it loaded the
+   * install; null where the harness didn't ask.
+   */
+  loadPromptSince?(l: Lane, sinceMs: number): { chosen: string; loaded: boolean } | null;
+  /** Why the driver's load step for the install after a time didn't happen (Claude Code: the turn never ended, so nothing was typed), or null. */
+  loadStepSkipped?(l: Lane, sinceMs: number): string | null;
+  /**
+   * Wakeshift's form in the harness's own dialog (Codex: an MCP
+   * elicitation), as the lane answered it, or null where none showed: the
+   * answer, and for "I'll set it up" the install the form told the user to
+   * run (null where the driver couldn't read it).
+   */
+  formAnswered?(l: Lane): FormAnswer | null;
   /** Processes holding the conversation's stream now (attributable to the lane only). */
   waiters(l: Lane, rows: PsRow[]): PsRow[];
   /** Files in the temp HOME showing Wakeshift is installed (S5: none). */

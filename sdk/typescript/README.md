@@ -51,7 +51,7 @@ export async function onCrawlFinished(job: string, pages: number) {
 
 What just happened:
 
-- **The key comes from `WAKESHIFT_KEY`.** Without one, Wakeshift is off: every call still works, nothing is sent, and your server runs as it would without it. Construction makes no network request.
+- **The key comes from `WAKESHIFT_KEY`.** Without one, Wakeshift is off: every call still works, nothing is sent, and your server runs as it would without it. Construction makes no network request. To use a Wakeshift server you run yourself, set `WAKESHIFT_CORE` (or the `core` option) to its URL ([self-hosting guide](https://github.com/wakeshift/server/blob/main/docs/self-hosting.md)).
 - **`registerTool` is your MCP SDK's own**, with `subscribes` added and `call` appended to the handler. Your input schema stays yours: Wakeshift adds its arguments in `tools/list` and strips them before your code runs.
 - **Only your tools can subscribe to `crawl.finished`**, because it declares neither `personal`, `authorize` nor `public`. That's the safe default for IDs your tool mints.
 - **`once` ends the subscription after one delivery**, and a call that fails ends what it subscribed.
