@@ -6,7 +6,7 @@
 # with --ignore-scripts, so no dependency runs code at install.
 
 # The console (web/), embedded into the server.
-FROM --platform=$BUILDPLATFORM node:26@sha256:6d2c7d5d074bf72f81ddc252b4fbb5d625bc028eeda49cb4b8c2ff8eda1ee617 AS web
+FROM --platform=$BUILDPLATFORM node:26@sha256:7cac8c49096be811e6fd4b965ace0998580f863837b09ad882cc236c461ac48a AS web
 WORKDIR /src/web
 COPY web/package.json web/package-lock.json ./
 RUN npm ci --ignore-scripts --no-fund --no-audit
@@ -16,7 +16,7 @@ RUN npm run build
 # The server (cmd/wakeshift), cross-compiled for the image's platform on
 # the builder's own (no emulation). VERSION is the build's version, which the
 # server reports (internal/version).
-FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:08bcb99a38f85a265f9a93d1d3323e2440eec333380f3ea26ee0dec9264bb41c AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 ARG VERSION=dev
 ARG TARGETOS TARGETARCH
 WORKDIR /src
@@ -29,7 +29,7 @@ RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldfl
 # Webhooks (apps/try), on the TypeScript SDK (sdk/typescript) from this
 # tree: docker-compose.yml's profile webhooks builds it (target webhooks).
 # `docker build .` builds the server alone, the last stage.
-FROM node:26@sha256:6d2c7d5d074bf72f81ddc252b4fbb5d625bc028eeda49cb4b8c2ff8eda1ee617 AS webhooks-build
+FROM node:26@sha256:7cac8c49096be811e6fd4b965ace0998580f863837b09ad882cc236c461ac48a AS webhooks-build
 WORKDIR /src/sdk/typescript
 COPY sdk/typescript/package.json sdk/typescript/package-lock.json ./
 RUN npm ci --ignore-scripts --no-fund --no-audit
@@ -41,7 +41,7 @@ RUN npm ci --ignore-scripts --no-fund --no-audit
 COPY apps/try/ ./
 RUN npm run build && npm prune --omit=dev --no-fund --no-audit && rm -rf dist/test
 
-FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1d736cf8b5716c07a245301f92717143215d248fd55771ee1936ef4b3302e531 AS webhooks
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:856db4bb580bcae43603aeba041fb63ed778add6d65a48a09dcdf6005a271b2c AS webhooks
 WORKDIR /app
 COPY --from=webhooks-build /src/apps/try/package.json ./
 COPY --from=webhooks-build /src/apps/try/node_modules ./node_modules
