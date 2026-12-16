@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/wakeshift/server/internal/apps"
 )
@@ -54,7 +55,12 @@ func AllowlistOf(ids ...string) Allowlist {
 
 func quote(s string) string {
 	if len(s) > 40 {
-		s = s[:40] + "…"
+		// Cut at a rune boundary, so a multi-byte character isn't split.
+		n := 40
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		s = s[:n] + "…"
 	}
 	return `"` + s + `"`
 }
