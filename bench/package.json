@@ -15,20 +15,20 @@
     "dry-run": "tsc -p tsconfig.json && node dist/src/cli.js --harness fake --target fake --scenarios S1-S9 --out-root \"${TMPDIR:-/tmp}/wakebench-dry\""
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "1.6.0",
-    "@mastra/core": "1.81.0",
-    "@mastra/mcp": "2.7.0",
-    "@modelcontextprotocol/client": "^2.4.0",
-    "@modelcontextprotocol/node": "^2.1.2",
-    "@modelcontextprotocol/server": "^2.4.0",
+    "@anthropic-ai/sdk": "1.23.0",
+    "@mastra/core": "1.91.0",
+    "@mastra/mcp": "2.13.2",
+    "@modelcontextprotocol/client": "^2.6.0",
+    "@modelcontextprotocol/node": "^2.1.3",
+    "@modelcontextprotocol/server": "^2.6.0",
     "@wakeshift/sdk": "file:../sdk/typescript",
     "pg": "^8.23.1",
     "yaml": "^2.8.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
+    "@types/node": "^26.6.12",
     "@types/pg": "^8.23.1",
-    "typescript": "^5.9.3"
+    "typescript": "^7.1.2"
   }
 }
