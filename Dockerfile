@@ -16,7 +16,7 @@ RUN npm run build
 # The server (cmd/wakeshift), cross-compiled for the image's platform on
 # the builder's own (no emulation). VERSION is the build's version, which the
 # server reports (internal/version).
-FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:08bcb99a38f85a265f9a93d1d3323e2440eec333380f3ea26ee0dec9264bb41c AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4@sha256:6c84d962396dfb090cedb41e7ec9e9f979888641bb159a317a2bcb11c4f99bd5 AS build
 ARG VERSION=dev
 ARG TARGETOS TARGETARCH
 WORKDIR /src
@@ -41,7 +41,7 @@ RUN npm ci --ignore-scripts --no-fund --no-audit
 COPY apps/try/ ./
 RUN npm run build && npm prune --omit=dev --no-fund --no-audit && rm -rf dist/test
 
-FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1d736cf8b5716c07a245301f92717143215d248fd55771ee1936ef4b3302e531 AS webhooks
+FROM gcr.io/distroless/nodejs26-debian13:nonroot@sha256:1999add58ac3e8267655ac284abb7a518edd4bc39c2d41fa77beb50844421661 AS webhooks
 WORKDIR /app
 COPY --from=webhooks-build /src/apps/try/package.json ./
 COPY --from=webhooks-build /src/apps/try/node_modules ./node_modules
